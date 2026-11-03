@@ -208,3 +208,22 @@ function LayoutTest()
     end
     print('CLIProxyAccounts LayoutTest PASS: '..(expanded and 'details' or 'compact')..' meter bounds')
 end
+function LiveTest()
+    Update()
+    local context = SKIN:GetMeter('Context'):GetOption('Text')
+    assert(context:find('Manual') and not context:find('unknown'), 'Live selected quota is unknown')
+    local summary = {}
+    for _,name in ipairs({'Primary','Secondary'}) do
+        local label = SKIN:GetMeter(name..'Label'):GetOption('Text')
+        local value = SKIN:GetMeter(name..'Value'):GetOption('Text')
+        local reset = SKIN:GetMeter(name..'Reset'):GetOption('Text')
+        local shape = SKIN:GetMeter(name..'Fill'):GetOption('Shape')
+        local width = tonumber(shape:match('Rectangle 0,0,([%d.]+),4,2'))
+        assert(label ~= 'Quota window' and value:match('^%d+%%$') and reset:find('^Resets '), name..' lacks live quota')
+        assert(width and width >= 0 and width <= 124, name..' has invalid bar geometry')
+        assert(tonumber(value:match('%d+')) == 0 or width > 0, name..' bar is empty')
+        summary[#summary+1] = label..' '..value..' / '..reset..' / fill '..width
+    end
+    LayoutTest()
+    print('CLIProxyAccounts LiveTest PASS: '..table.concat(summary, '; ')..'; '..SKIN:GetMeter('Pool'):GetOption('Text'))
+end

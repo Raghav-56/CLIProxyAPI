@@ -4,6 +4,7 @@ $root=Get-WidgetRoot
 $mutex=New-Object Threading.Mutex($false, ('Local\CLIProxyAccounts-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value))
 if (!$mutex.WaitOne(0)) { $mutex.Dispose(); exit 0 }
 $lastConnected=''; $stop=Join-Path $root 'stop'
+$quotaAttempts=@{}
 $stage='startup'
 try {
     Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue
@@ -17,6 +18,7 @@ try {
         try {
             $credentials=Invoke-ManagementRead $base 'credentials' $key $stop
             $route=Invoke-ManagementRead $base 'routing/codex-account' $key $stop
+            $credentials=Update-WidgetQuotas $credentials $route ([DateTimeOffset]::UtcNow) $quotaAttempts $base $key $stop
             $recent=Invoke-ManagementRead $base 'observability/requests/recent' $key $stop
             $now=[DateTimeOffset]::UtcNow
             $data=New-WidgetSnapshot $credentials $route $recent $now

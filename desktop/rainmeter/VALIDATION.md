@@ -108,3 +108,97 @@ The parent's independent SSH run passed compilation and mock dispatch. Its
 session. The actual registration, input, and foreground results above came
 from the Windows-side agent in the interactive session, not that SSH run.
 The server build passed again after the redesign; no Go source changed.
+
+## Quota data repair, 2026-11-03
+
+This repair was performed directly in the user-requested MSI-Raghav thread.
+The widget source directory was initially untracked. The repair commit includes
+that existing owned widget and the scoped corrections described below. The
+previous sections are historical execution records; their lack of a commit and
+their passive-only data behavior describe the earlier revision.
+
+### Reproduction and cause
+
+The original screenshot was not supplied as a file and was not viewed. The first
+live read had a fresh selected account and two observations older than five
+minutes. Replaying those actual observations through `New-WidgetSnapshot` with
+the clock 301 seconds after the latest observation reproduced connected manual
+Plus, empty window labels/values, and three unknown accounts. No raw credential
+response or OAuth material was written to disk or used in fixtures.
+
+Server source in `conductor_codex_quota.go` confirms that its automatic sweep
+requires soonest-reset, no manual auth ID, and Home disabled. The widget's passive
+GETs therefore did not keep manual-mode observations alive during idle periods.
+The existing maintained v8 Accounts-console quota read publishes canonical
+observations independently of selection. The repair reuses that operation in
+the existing helper poll, without server changes or another scheduler.
+
+Live diagnosis also measured server HTTP Date 4.500, 4.968 and 4.626 seconds ahead
+of local response completion. A selected credential had quota ages of -2.854,
+-2.322 and -1.979 seconds. The old strict future check rejected those fresh
+observations as stale. Clock handling now uses the credential response's server
+timestamp paired with local request start. Individual quota observation times
+still determine freshness; Lua deadlines are translated back to local time.
+
+A deterministic held-reader fixture reproduced Windows sharing error 32 in
+`File.Replace`. The original writer propagated it. The repaired writer retains
+the last complete snapshot and lets the next existing poll retry after sharing
+or lock violations. Other I/O errors still propagate. This is a reproduced
+termination defect, not proof of the cause of the historical 8976-second stall.
+No live network stall was observed or new network timeout introduced.
+
+### Checks and installed results
+
+- `Test.ps1`: 130 checks passed in Windows PowerShell 5.1.26100.9818. New checks
+  exercise the real fixed quota POST, distinguish upstream failure from
+  management success, and verify atomic publication after reader release.
+- `TestQuotaRefresh.ps1`: 16 deterministic checks passed. The failing-before-fix
+  cases covered idle manual-mode expiry and measured clock skew. Ownership,
+  retry bounds, no routing mutation, fixed token-substituted GET, local deadline
+  translation, stale observations and truly future observations are covered.
+- Required `go build -o <temporary-output> ./cmd/server`: passed locally with
+  Go 1.26.10 windows/amd64. The official archive checksum was verified against
+  go.dev release metadata. No Go source or global Go configuration changed.
+- `TestLiveData.ps1 -Polls 20`: twenty distinct real snapshots passed, from
+  Written 1793717153 to 1793717556, a span of 403 seconds. Every snapshot had
+  meaningful 300-minute and 10080-minute windows and `3 ready, 0 unknown`.
+  Nonselected accounts renewed during the run, proving independence from
+  inference traffic. The Go account correctly reported a 30-day primary window
+  and no secondary window in the masked canonical live check.
+- `TestLifecycle.ps1`: hidden launch/singleton, stop, restart with new meaningful
+  quota snapshots, a held-reader collision, and same-process publication after
+  reader release all passed. The test's first synchronous filesystem observer
+  missed its event while the helper kept polling. A queued observer was verified
+  against a local fixture, then the entire lifecycle test passed.
+- Rainmeter's actual Lua engine passed SelfTest and compact LayoutTest.
+  LiveTest reads actual meter text and shapes. After lifecycle recovery it logged
+  `5-hour 20% / Resets 3h 43m / fill 24.8; Weekly 58% / Resets 6d 11h / fill 71.92;
+  Pool: 3 ready`. A startup check initially raced the one-second Lua update;
+  LiveTest now updates from the live snapshot before inspecting meters.
+- Hotkey compile/mock checks passed, and a native registration probe confirmed
+  Ctrl+Alt+Q remained occupied while its original handler stayed running.
+  No key injection was performed in this repair.
+
+The installed Core.ps1, Helper.ps1 and Snapshot.lua matched their source hashes.
+The original key.dpapi, authority settings.json, quota hotkey executable and
+MementoMori Meter.ini remained byte-identical. Original MementoMori and quota
+hotkey process IDs remained unchanged. Final state had one helper, one quota
+hotkey handler, one MementoMori hotkey handler and no Startup shortcut. A fresh
+route read matched the preserved mode, masked selected ID, saved strategy and
+applied state. A private rollback copy contains only the three changed code
+files and a masked/hash-only preservation record.
+
+Ordinary quota reads can restore a genuinely recovered quota-blocked credential
+through existing server observation handling. No reset/redeem/cooldown-clear,
+inference injection, queue consumption, account/configuration write, analytics
+URL change or Oh-My-CPA service operation occurred.
+
+Coordination reads and a coordination message to the original thread returned
+`thread_not_found`; linked-environment discovery returned `capability_denied`.
+No remote server mutation or deployment was attempted. All changes were local
+owned widget files and documentation, plus authorized ordinary quota reads.
+
+The supported Windows app and window inventories exposed no Rainmeter skin
+window. Screenshots and visual clipping inspection remain unavailable. The
+actual meter checks above establish populated runtime text and bar geometry;
+they are not screenshot evidence.

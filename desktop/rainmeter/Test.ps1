@@ -118,6 +118,14 @@ try {
             $snapshot.EndsWith("RoutingApplied=1`r`n")) 'Atomic replacement contains complete structured selection and pool'
     }
     Assert (@(Get-ChildItem $temp -Filter '*.tmp').Count -eq 0) 'No atomic-write leftovers'
+    $reader=New-Object IO.FileStream($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        Write-WidgetSnapshot $data $path $now.AddSeconds(15) $now.ToUnixTimeSeconds()
+        Assert ([IO.File]::ReadAllText($path) -match '(?m)^Written=1793707200\r?$') 'Reader collision retains last complete snapshot without terminating polling'
+    } finally { $reader.Dispose() }
+    Write-WidgetSnapshot $data $path $now.AddSeconds(30) $now.ToUnixTimeSeconds()
+    Assert ([IO.File]::ReadAllText($path) -match '(?m)^Written=1793707230\r?$') 'Next poll publishes after reader releases snapshot'
+    Assert (@(Get-ChildItem $temp -Filter '*.tmp').Count -eq 0) 'Sharing collision leaves no temporary files'
     Protect-WidgetDirectory $temp
     Save-WidgetKey (ConvertTo-SecureString 'fixture-secret-do-not-display' -AsPlainText -Force) $temp
     Assert ((Get-WidgetKey $temp) -eq 'fixture-secret-do-not-display') 'CurrentUser DPAPI round trip'
@@ -142,6 +150,35 @@ try {
             $job | Wait-Job | Out-Null; $result=$job | Receive-Job
             $expected='Management read failed'; if ($code -in @(401,403)) { $expected='Authorization refused' }
             Assert ($result -eq $expected) "HTTP $code stops without following redirect or exposing secret"
+        } finally { $listener.Stop(); $job | Remove-Job -Force }
+    }
+    # Exercise the real fixed quota POST transport, not the refresh-loop stub.
+    foreach ($upstreamCode in @(200,403)) {
+        $listener=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)
+        $listener.Start(); $port=$listener.LocalEndpoint.Port; $accept=$listener.AcceptTcpClientAsync()
+        $job=Start-Job -ArgumentList $PSScriptRoot,$port,$temp -ScriptBlock {
+            param($source,$port,$temp)
+            . "$source\Core.ps1"
+            $account=[pscustomobject]@{id='fixture';name='fixture.json';auth_index='fixture-index';provider='codex';account_type='oauth';runtime_only=$false;disabled=$false}
+            try { Invoke-ManagementRead "http://127.0.0.1:$port" 'requests/api-call' 'fixture-key' (Join-Path $temp 'stop') $account; 'success' }
+            catch { $_.Exception.Message }
+        }
+        try {
+            $client=$accept.GetAwaiter().GetResult(); $stream=$client.GetStream()
+            $reader=New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8)
+            $requestLine=$reader.ReadLine(); $length=0
+            while ($line=$reader.ReadLine()) { if ($line -match '^Content-Length: (\d+)$') { $length=[int]$Matches[1] } }
+            $chars=New-Object char[] $length; $offset=0
+            while ($offset -lt $length) { $read=$reader.Read($chars,$offset,$length-$offset); if (!$read) { throw 'Incomplete fixture request' }; $offset+=$read }
+            $requestBody=(-join $chars) | ConvertFrom-Json
+            Assert ($requestLine -eq 'POST /v8/management/requests/api-call HTTP/1.1' -and $requestBody.method -eq 'GET' -and
+                $requestBody.url -eq 'https://chatgpt.com/backend-api/wham/usage' -and $requestBody.header.Authorization -ceq 'Bearer $TOKEN$') 'Wire request uses maintained v8 quota GET with server token substitution'
+            $responseBody='{"status_code":'+$upstreamCode+',"body":"not retained"}'
+            $wire=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: $($responseBody.Length)`r`nConnection: close`r`n`r`n"+$responseBody)
+            $stream.Write($wire,0,$wire.Length); $client.Close()
+            $job | Wait-Job | Out-Null; $result=$job | Receive-Job
+            $expected='success'; if ($upstreamCode -ne 200) { $expected='Quota read failed' }
+            Assert ($result -eq $expected) "Upstream quota HTTP $upstreamCode is distinguished from management HTTP success"
         } finally { $listener.Stop(); $job | Remove-Job -Force }
     }
     $listener=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)

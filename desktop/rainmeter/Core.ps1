@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. No provider requests or credential refreshes.
+# Windows PowerShell 5.1. OAuth substitution remains on the proxy.
 $ErrorActionPreference = 'Stop'
 # Start-Process can inherit another PowerShell edition's PSModulePath.
 # Load the Windows-native credential cmdlets from this runtime explicitly.
@@ -127,15 +127,62 @@ function Get-QuotaView($Quota, [DateTimeOffset]$Now) {
     }
     return $result
 }
-function New-WidgetSnapshot($Credentials, $Route, $Recent, [DateTimeOffset]$Now) {
-    if ($Credentials.files -isnot [Array] -or $Recent.requests -isnot [Array] -or (Get-Field $Route 'mode') -notin @('manual','automatic')) { throw 'Invalid management schema' }
-    $rows = @($Credentials.files | Where-Object {
+function Get-WidgetAccounts($Credentials) {
+    @($Credentials.files | Where-Object {
         (Get-Field $_ 'provider') -eq 'codex' -and (Get-Field $_ 'account_type') -eq 'oauth' -and
         (Get-Field $_ 'runtime_only') -eq $false -and
         (Get-Field $_ 'id') -is [string] -and ![string]::IsNullOrWhiteSpace($_.id) -and
         (Get-Field $_ 'name') -is [string] -and ![string]::IsNullOrWhiteSpace($_.name) -and
         (Get-Field $_ 'auth_index') -is [string] -and ![string]::IsNullOrWhiteSpace($_.auth_index)
     })
+}
+function Get-WidgetClockOffset($Credentials, [DateTimeOffset]$Now) {
+    $server=Get-Time (Get-Field $Credentials 'observed_at')
+    $requested=Get-Time (Get-Field $Credentials 'WidgetRequestedAt')
+    # Anchor conservatively at request start so transit time cannot extend freshness.
+    if ($server -and $requested -and $requested -le $Now) { return ($server-$requested).TotalSeconds }
+    return 0
+}
+function Get-QuotaReadBody($Account) {
+    if (@(Get-WidgetAccounts ([pscustomobject]@{files=@($Account)})).Count -ne 1 -or
+        $Account.disabled -ne $false -or (Get-Field $Account 'requires_sign_in') -eq $true) { throw 'Quota account refused' }
+    $headers=@{Authorization='Bearer $TOKEN$';Accept='application/json'}
+    $accountID=Get-Field (Get-Field $Account 'id_token') 'chatgpt_account_id'
+    if ($accountID -is [string] -and $accountID) { $headers['ChatGPT-Account-Id']=$accountID }
+    @{auth_index=$Account.auth_index;method='GET';url='https://chatgpt.com/backend-api/wham/usage';header=$headers} | ConvertTo-Json -Compress
+}
+function Update-WidgetQuotas($Credentials, $Route, [DateTimeOffset]$Now, [hashtable]$Attempts, [string]$Base, [string]$Key, [string]$StopFile) {
+    if ($Credentials.files -isnot [Array] -or (Get-Field $Route 'mode') -notin @('manual','automatic')) { throw 'Invalid management schema' }
+    # The server sweep owns automatic soonest-reset. Manual selection disables it,
+    # even when that strategy is saved. Reuse this poll instead of another scheduler.
+    if ($Route.home_enabled -eq $true -or ($Route.mode -eq 'automatic' -and $Route.strategy -eq 'soonest-reset')) { return $Credentials }
+    $quotaNow=$Now.AddSeconds((Get-WidgetClockOffset $Credentials $Now))
+    $attempted=0
+    $accounts=@(Get-WidgetAccounts $Credentials | Sort-Object { if ($_.id -eq $Route.auth_id) { 0 } else { 1 } })
+    foreach ($account in $accounts) {
+        if ($attempted -ge 4 -or [IO.File]::Exists($StopFile)) { break }
+        if ($account.disabled -ne $false -or (Get-Field $account 'requires_sign_in') -eq $true) { continue }
+        $quota=Get-QuotaView $account.quota $quotaNow
+        if ($quota.State -in @('available','exhausted') -and $quota.ValidUntil -gt $quotaNow.AddSeconds(60).ToUnixTimeSeconds()) { continue }
+        $id=Get-MaskedID $account.id
+        if ($Attempts.ContainsKey($id) -and ($Now-$Attempts[$id]).TotalSeconds -lt 60) { continue }
+        $Attempts[$id]=$Now; $attempted++
+        try {
+            # Consume no response body locally. The maintained v8 handler publishes
+            # canonical observations for the subsequent credentials read.
+            $null=Invoke-ManagementRead $Base 'requests/api-call' $Key $StopFile $account
+        } catch {
+            if ($_.Exception.Message -in @('Authorization refused','Stopped')) { throw }
+        }
+    }
+    if ($attempted) { return (Invoke-ManagementRead $Base 'credentials' $Key $StopFile) }
+    return $Credentials
+}
+function New-WidgetSnapshot($Credentials, $Route, $Recent, [DateTimeOffset]$Now) {
+    if ($Credentials.files -isnot [Array] -or $Recent.requests -isnot [Array] -or (Get-Field $Route 'mode') -notin @('manual','automatic')) { throw 'Invalid management schema' }
+    $rows = @(Get-WidgetAccounts $Credentials)
+    $clockOffset=Get-WidgetClockOffset $Credentials $Now
+    $quotaNow=$Now.AddSeconds($clockOffset)
     $data = [ordered]@{
         Connection='Connected'; Route=''; Selected='No manual account'; Primary='Primary unknown'; Secondary='Secondary unknown'; Observation='unknown'
         Pool=''; PoolList=''; Attempt='No recent attempts'; Model='unknown'; Transport='unknown'; Timing='unknown'; Tokens='Tokens unknown'; AttemptAge='unknown'
@@ -154,7 +201,13 @@ function New-WidgetSnapshot($Credentials, $Route, $Recent, [DateTimeOffset]$Now)
     if ((Get-Field $Route 'home_enabled') -eq $true) { $data.Route='Home managed / '+$applied; $data.RoutingMode='home' }
     $available=0; $unknown=0; $blocked=0; $list=@()
     foreach ($row in $rows) {
-        $q = Get-QuotaView (Get-Field $row 'quota') $Now
+        $q = Get-QuotaView (Get-Field $row 'quota') $quotaNow
+        # Snapshot and Lua times use the local clock. Quota age uses the server
+        # clock without replacing the credential's own observation timestamp.
+        if ($q.ValidUntil -gt 0) { $q.ValidUntil=[long][Math]::Floor($q.ValidUntil-$clockOffset) }
+        foreach ($name in @('Primary','Secondary')) {
+            if ($q[$name+'Reset'] -ne '') { $q[$name+'Reset']=[long][Math]::Floor($q[$name+'Reset']-$clockOffset) }
+        }
         if ($q.ValidUntil -gt $Now.ToUnixTimeSeconds()) { $data.QuotaUntil=[Math]::Min($data.QuotaUntil,$q.ValidUntil) }
         $state=$q.State
         if ((Get-Field $row 'disabled') -isnot [bool] -or (Get-Field $row 'unavailable') -isnot [bool]) { $state='unknown' }
@@ -210,7 +263,7 @@ function New-WidgetSnapshot($Credentials, $Route, $Recent, [DateTimeOffset]$Now)
             $data.Tokens='Tokens in/out/cache '+($counts -join '/')
         }
         $at=Get-Time (Get-Field $r 'requested_at')
-        if ($at -and $at -le $Now) { $data.AttemptAge=[string][Math]::Floor(($Now-$at).TotalSeconds)+'s' }
+        if ($at -and $at -le $quotaNow) { $data.AttemptAge=[string][Math]::Floor(($quotaNow-$at).TotalSeconds)+'s' }
     }
     return $data
 }
@@ -225,10 +278,17 @@ function Write-WidgetSnapshot($Data, [string]$Path, [DateTimeOffset]$Now, $Conne
     try {
         [IO.File]::WriteAllLines($temp, $lines, [Text.Encoding]::ASCII)
         if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp,$Path,[System.Management.Automation.Language.NullString]::Value) } else { [IO.File]::Move($temp,$Path) }
+    } catch [IO.IOException] {
+        # Windows readers can briefly deny replacement. Keep the complete old
+        # snapshot and retry on the next existing poll instead of exiting.
+        if (($_.Exception.HResult -band 65535) -notin @(32,33)) { throw }
     } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
 }
-function Invoke-ManagementRead([string]$Base, [string]$Endpoint, [string]$Key, [string]$StopFile) {
-    if ($Endpoint -notin @('credentials','routing/codex-account','observability/requests/recent','server/info')) { throw 'Endpoint refused' }
+function Invoke-ManagementRead([string]$Base, [string]$Endpoint, [string]$Key, [string]$StopFile, $QuotaAccount=$null) {
+    $quotaRead=$Endpoint -eq 'requests/api-call' -and $null -ne $QuotaAccount
+    if (!$quotaRead -and $Endpoint -notin @('credentials','routing/codex-account','observability/requests/recent','server/info')) { throw 'Endpoint refused' }
+    $body=$null
+    if ($quotaRead) { $body=Get-QuotaReadBody $QuotaAccount }
     Add-Type -AssemblyName System.Net.Http
     $handler=New-Object Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect=$false; $handler.UseProxy=$false
@@ -237,7 +297,11 @@ function Invoke-ManagementRead([string]$Base, [string]$Endpoint, [string]$Key, [
     $cancel=New-Object Threading.CancellationTokenSource
     try {
         $client.DefaultRequestHeaders.Authorization=New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer',$Key)
-        $task=$client.GetAsync(($Base+'/v8/management/'+$Endpoint), $cancel.Token)
+        $requestedAt=[DateTimeOffset]::UtcNow
+        if ($quotaRead) {
+            $content=New-Object Net.Http.StringContent($body,[Text.Encoding]::UTF8,'application/json')
+            $task=$client.PostAsync(($Base+'/v8/management/'+$Endpoint), $content, $cancel.Token)
+        } else { $task=$client.GetAsync(($Base+'/v8/management/'+$Endpoint), $cancel.Token) }
         while (!$task.IsCompleted) {
             if ([IO.File]::Exists($StopFile)) { $cancel.Cancel(); throw 'Stopped' }
             [Threading.Thread]::Sleep(100)
@@ -249,7 +313,18 @@ function Invoke-ManagementRead([string]$Base, [string]$Endpoint, [string]$Key, [
             if ($code -ne 200) { throw 'Management read failed' }
             $body=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
             if ($body.Length -gt 4194304) { throw 'Invalid management schema' }
-            return ($body | ConvertFrom-Json)
+            $value=$body | ConvertFrom-Json
+            if ($quotaRead) {
+                if ($value.status_code -ne 200) { throw 'Quota read failed' }
+                return
+            }
+            if ($Endpoint -eq 'credentials') {
+                $value | Add-Member -NotePropertyName WidgetRequestedAt -NotePropertyValue ($requestedAt.ToString('o')) -Force
+            }
+            return $value
         } finally { $response.Dispose() }
-    } finally { $cancel.Dispose(); $client.Dispose(); $handler.Dispose() }
+    } finally {
+        if ($quotaRead -and $null -ne $content) { $content.Dispose() }
+        $cancel.Dispose(); $client.Dispose(); $handler.Dispose()
+    }
 }
