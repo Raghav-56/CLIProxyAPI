@@ -186,7 +186,7 @@ func (m *Manager) applyCodexQuotaObservation(snapshot *Auth, startedAt time.Time
 		m.mu.Unlock()
 		return
 	}
-	restoreCredentialQuota(current, now)
+	releaseCredentialQuota(current, current.Clone(), now, true)
 	current.Generation++
 	current.UpdatedAt = now
 	recovered := current.Clone()
