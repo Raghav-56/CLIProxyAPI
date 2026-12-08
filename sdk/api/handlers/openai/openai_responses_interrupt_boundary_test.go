@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
+	"github.com/MoeForge/moego/ojson"
 )
 
 type interruptAtTerminalWrite struct {
@@ -16,7 +16,7 @@ type interruptAtTerminalWrite struct {
 }
 
 func (probe *interruptAtTerminalWrite) Append(_ string, payload []byte, _ time.Time) {
-	if gjson.GetBytes(payload, "type").String() == "response.completed" {
+	if ojson.GetBytesNoCopy(payload, "type").String() == "response.completed" {
 		probe.observed = true
 		probe.accepted = probe.local.deliver([]byte(`{"type":"response.interrupt","response_id":"unknown"}`))
 	}
