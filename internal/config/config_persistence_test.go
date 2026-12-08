@@ -12,7 +12,7 @@ import (
 
 func TestSaveConfigConcurrentLoadsPreserveManagementSecret(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	secret := "$2a$10$test-management-hash"
+	secret := "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 	initial := []byte("remote-management:\n  secret-key: \"" + secret + "\"\nrequest-retry: 1\n# " + strings.Repeat("x", 1<<16) + "\n")
 	if err := os.WriteFile(path, initial, 0600); err != nil {
 		t.Fatal(err)
