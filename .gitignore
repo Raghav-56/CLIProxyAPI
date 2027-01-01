@@ -30,6 +30,7 @@ auths/*
 
 # Documentation
 docs/*
+!docs/codex-persistent.md
 !docs/management-api-v8.md
 !docs/t3-code-integration.md
 !docs/rainmeter.md
