@@ -110,10 +110,10 @@ class UpdateForkTest(unittest.TestCase):
         self.assertEqual((self.checkout / "console.txt").read_text(), "custom console\n")
         self.assertEqual((self.checkout / "official.txt").read_text(), "new official behavior\n")
         self.assertNotIn("--draft", self.created_args)
-        self.assertEqual(len(self.dispatches), 1)
+        self.assertEqual(self.dispatches, [])
         self.assertNotEqual(self.git("--git-dir", str(self.origin), "rev-parse", "custom").stdout.strip(), self.release)
         self.update()
-        self.assertEqual(len(self.dispatches), 1)
+        self.assertEqual(self.dispatches, [])
         self.assertEqual(len(self.prs), 1)
 
     def test_conflict_creates_draft_without_claiming_validation(self):

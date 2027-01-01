@@ -1,0 +1,7 @@
+[Unit]
+Description=Mirror upstream CLIProxyAPI and propose a release update
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/cliproxy-update-fork/run.sh
+TimeoutStartSec=900

@@ -62,3 +62,7 @@ The user then explicitly approved both stated final steps with "do". The same in
 8. Confirmed both the main user service and daily backup timer are enabled. The only observed OMC management audit action was local `auth.login`; no quota, cooldown, configuration or plugin-source mutation was observed. T3 MCP remains unattached, and widget files/routes are unchanged.
 
 A fresh CP Sol-high post-activation review delegate was blocked before execution by automatic approval review because its prompt contained operational context/local paths for the model connector. No review payload was delivered and no replacement export was attempted. Final live checks were performed locally; they are not an independent post-activation review. The earlier independent source review remains documented above.
+
+## Upgrade to v0.5.7 on 2027-01-01
+
+CLIProxyAPI v8.2.0 removed the v0 routes that v0.3.20 read, which broke its pricing sync and provider-key reads. A rehearsal on a database copy passed the startup policy guard. The live upgrade took a cold backup of the data directory and service environment in `backups/pre-v0.5.7-20270101T093058Z`, and a restored copy passed the integrity check. All 31,558 usage events survived the migration. Health reported `v0.5.7`, CPA connected and management API `v8`, with no remaining v0 requests. Rollback needs both the `v0.3.20` release and that data snapshot.
