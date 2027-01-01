@@ -82,7 +82,7 @@ def main():
                  "merge `origin/custom`, resolve the conflicts, and follow `CUSTOM.md`.\n\n"
                  "Conflicting files:\n" + "".join(f"- `{name}`\n" for name in conflicts))
     else:
-        body += "The release merged cleanly. The custom-ci workflow is dispatched on this branch. Check it before merging.\n"
+        body += "The release merged cleanly. The custom-ci workflow runs on this PR. Check it before merging.\n"
     with tempfile.TemporaryDirectory() as temporary:
         body_path = Path(temporary) / "body.md"
         body_path.write_text(body, encoding="utf-8")
@@ -92,8 +92,6 @@ def main():
             args.append("--draft")
         url = run(*args).stdout.strip()
     print(url, flush=True)
-    if not conflicts:
-        run("gh", "workflow", "run", "custom-ci.yml", "--repo", FORK, "--ref", branch)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as output:

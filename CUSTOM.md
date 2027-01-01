@@ -18,7 +18,9 @@ This fork uses `custom-ci` instead, so an upstream translator change does not bl
 
 ## Prepare an official update
 
-The `update-fork` workflow runs weekly on Monday at 03:17 UTC, or manually from GitHub Actions.
+A systemd user timer on oracler runs `.github/scripts/update-fork.py` weekly on Monday at 03:17 UTC in its own clone.
+It uses oracler's GitHub CLI login, which has the `workflow` scope. The Actions token cannot push upstream commits that change workflow files,
+so the manual `update-fork` workflow works only when none changed.
 It fast-forwards `main` to official upstream main and prepares the latest stable release update branch against `custom`.
 It does not force-push main, merge a PR, switch accounts, or deploy a server.
 Repeated runs reuse the existing release PR or update branch. A closed PR is left closed until you choose what to do.
@@ -31,12 +33,19 @@ git pull --ff-only origin custom
 python .github/scripts/update-fork.py
 ```
 
-A clean merge dispatches `custom-ci` on its branch. A conflict prepares a branch from the official release.
-The Actions run summary links to a comparison where you or an AI agent can open a PR.
-The scheduled workflow does not create or approve PRs and does not require a repository permission change.
-A local run uses your existing GitHub CLI login to open a PR for a new update branch.
+The timer and local runs open a PR, and `custom-ci` runs on it. A conflict opens a draft PR from the official release.
+A manual Actions run only prepares the branch, dispatches `custom-ci` after a clean merge, and links to a comparison for opening a PR.
 Resolve conflicts by merging `origin/custom` into the update branch. Never select an entire side without examining the behavior.
-The workflow uses GitHub's repository token. It needs no OpenAI key or personal access token.
+Install or update the timer on oracler, then check it:
+
+```sh
+install -Dm755 deploy/update-fork/run.sh ~/.local/share/cliproxy-update-fork/run.sh
+install -Dm644 -t ~/.config/systemd/user deploy/update-fork/cliproxy-update-fork.{service,timer}
+systemctl --user daemon-reload
+systemctl --user enable --now cliproxy-update-fork.timer
+journalctl --user -u cliproxy-update-fork
+```
+
 AI conflict resolution runs when you ask an agent to work on the update PR. It is not an unattended AI service.
 
 ## Ask an AI agent to resolve an update

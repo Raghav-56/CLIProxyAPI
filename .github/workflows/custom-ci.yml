@@ -2,7 +2,7 @@ name: custom-ci
 
 on:
   push:
-    branches: [custom, 'updates/**']
+    branches: [custom]
   pull_request:
     branches: [custom]
   workflow_dispatch:
@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: custom-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Keep events apart: a cancelled custom-tests check blocks the PR.
+  group: custom-ci-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

@@ -1,8 +1,8 @@
 name: update-fork
 
 on:
-  schedule:
-    - cron: '17 3 * * 1'
+  # The weekly run is a timer on oracler (deploy/update-fork). GITHUB_TOKEN cannot
+  # push upstream commits that change workflow files, so a run here fails on those.
   workflow_dispatch:
 
 permissions:

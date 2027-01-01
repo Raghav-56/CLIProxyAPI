@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly CLIProxyAPI fork update
+
+[Timer]
+OnCalendar=Mon *-*-* 03:17:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
